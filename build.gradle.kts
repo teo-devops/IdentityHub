@@ -20,9 +20,81 @@ plugins {
     alias(libs.plugins.autodoc) apply false
 }
 
+// The version comes from the git tag, never from a file. See gradle.properties.
+// --match "v*" on purpose: only RELEASE tags yield a version; a descriptive
+// tag must not become the version of an artifact.
+val gitTag: String = providers.exec {
+    commandLine("git", "describe", "--tags", "--exact-match", "--match", "v*")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim()
+
+// From the tag to the Maven coordinate, ONLY the last field is dropped -- the
+// maturity counter, which does not belong to the coordinate -- and the `v`:
+//
+//   v1.0.0-RC1-1-0.0.1  ->  1.0.0-RC1-1
+//
+// The upstream tag is kept verbatim, dashes and capitals included, so the name
+// says which upstream release this copy came from. v1.0.0-RC1-1-0.0.1 and
+// v1.0.0-RC1-1-0.0.7 both publish 1.0.0-RC1-1: a launcher iterates its
+// maturity without forcing the base to be republished.
+//
+// THIS BLOCK IS DUPLICATED in Connector/build.gradle.kts and rebuilt in bash in
+// the launchers' scripts/verificar-congelacion.sh. All three must derive the
+// same thing; change one, change the others.
+val maturity = """0\.0\.[1-9]\d*|0\.[1-9]\d*\.0|[1-9]\d*\.0\.0"""
+val grammar = Regex("""^v(.+-\d+)-(?:$maturity)$""")
+val releaseVersion: String = grammar.find(gitTag)?.groupValues?.get(1) ?: ""
+
+// autodoc is released upstream on its own cycle: it does not follow the
+// version of this frozen copy.
+val autodocVersion: String by project
+
 allprojects {
     apply(plugin = rootProject.libs.plugins.edc.build.get().pluginId)
+    version = releaseVersion.ifEmpty { "0.0.0-UNTAGGED" }
+
+    // In a release, the Connector artifacts we consume go to the release
+    // version. The catalog declares its org.eclipse.edc entries with the `edc`
+    // ref, and a TOML cannot carry a dynamic version.
+    //
+    // The filter is `requested.version == the catalog's`, not the group alone.
+    // That leaves inter-subproject dependencies out by construction: they ask
+    // for the project's own version, and forcing them sent Gradle looking for
+    // them as published artifacts and broke the build.
+    //
+    // autodoc and runtime-metamodel are excluded apart: they live in OTHER
+    // upstream repositories with their own cycles, are not part of this frozen
+    // copy, and do not exist under its version. Rewriting them makes the build
+    // look for `runtime-metamodel:<our version>` and die before compiling.
+    if (releaseVersion.isNotEmpty()) {
+        val upstreamEdc = rootProject.libs.versions.edc.get()
+        configurations.all {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "org.eclipse.edc" &&
+                    requested.version == upstreamEdc &&
+                    !requested.name.startsWith("autodoc") &&
+                    requested.name != "runtime-metamodel") {
+                    useVersion(releaseVersion)
+                }
+            }
+        }
+    }
+
+    // edc-build applies the vanniktech publisher, which calls
+    // signAllPublications() regardless of -Pskip.signing. This copy never goes
+    // to Maven Central: without a GPG key the build died in
+    // signMavenPublication.
+    tasks.withType<org.gradle.plugins.signing.Sign>().configureEach {
+        enabled = false
+    }
     apply(plugin = rootProject.libs.plugins.autodoc.get().pluginId)
+
+    // Excluding it from the resolutionStrategy is not enough: the version does
+    // not come from a declared dependency, the plugin sets it. It has to be
+    // told.
+    configure<org.eclipse.edc.plugins.autodoc.AutodocExtension> {
+        processorVersion.set(autodocVersion)
+    }
 
     configure<org.eclipse.edc.plugins.edcbuild.extensions.BuildExtension> {
         pom {
