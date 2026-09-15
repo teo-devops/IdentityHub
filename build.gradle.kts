@@ -33,21 +33,15 @@ val gitTag: String = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim()
 
-// From the tag to the Maven coordinate, ONLY the last field is dropped -- the
-// maturity counter, which does not belong to the coordinate -- and the `v`:
+// From the tag to the Maven coordinate only the `v` is dropped. The tag is
+// `v<upstream>-<n>` -- the upstream tag verbatim plus the revision of this fork --
+// so the name says which upstream release this copy came from:
 //
-//   v1.0.0-RC1-1-0.0.1  ->  1.0.0-RC1-1
+//   v1.0.0-RC1-1  ->  1.0.0-RC1-1        v1.0.0-RC1  ->  no version (upstream tag)
 //
-// The upstream tag is kept verbatim, dashes and capitals included, so the name
-// says which upstream release this copy came from. v1.0.0-RC1-1-0.0.1 and
-// v1.0.0-RC1-1-0.0.7 both publish 1.0.0-RC1-1: a launcher iterates its
-// maturity without forcing the base to be republished.
-//
-// THIS BLOCK IS DUPLICATED in Connector/build.gradle.kts and rebuilt in bash in
-// the launchers' scripts/verificar-congelacion.sh. All three must derive the
-// same thing; change one, change the others.
-val maturity = """0\.0\.[1-9]\d*|0\.[1-9]\d*\.0|[1-9]\d*\.0\.0"""
-val grammar = Regex("""^v(.+-\d+)-(?:$maturity)$""")
+// THIS BLOCK IS DUPLICATED in Connector/build.gradle.kts; both must derive the
+// same thing. Change one, change the other.
+val grammar = Regex("""^v(.+-\d+)$""")
 val releaseVersion: String = grammar.find(gitTag)?.groupValues?.get(1) ?: ""
 
 // autodoc is released upstream on its own cycle: it does not follow the
