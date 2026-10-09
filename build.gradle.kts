@@ -79,6 +79,21 @@ allprojects {
         }
     }
 
+    // The resolutionStrategy above only acts when RESOLVING. The published
+    // metadata (.pom and .module) would still say the version the catalog
+    // declares -- the upstream one -- so a consumer resolving only from the
+    // frozen registry would look for core-spi:<upstream> and not find it.
+    // versionMapping publishes what was actually resolved: our version.
+    plugins.withId("maven-publish") {
+        extensions.configure<PublishingExtension> {
+            publications.withType<MavenPublication>().configureEach {
+                versionMapping {
+                    allVariants { fromResolutionResult() }
+                }
+            }
+        }
+    }
+
     // edc-build applies the vanniktech publisher, which calls
     // signAllPublications() regardless of -Pskip.signing. This copy never goes
     // to Maven Central: without a GPG key the build died in
